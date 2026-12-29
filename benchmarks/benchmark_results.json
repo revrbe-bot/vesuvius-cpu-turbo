@@ -1,0 +1,34 @@
+{
+  "ct_sieve_u8_33x1024x1024": {
+    "ms": 3.13,
+    "MB_per_s": 11056.6
+  },
+  "geoseam_heal_3d_33x512x512": {
+    "ms": 37.56,
+    "MB_per_s": 921.2
+  },
+  "ewa_pullback_2d_256x256": {
+    "ms": 0.289,
+    "patches_per_s": 3455.2
+  },
+  "greek_column_comb_512x512": {
+    "ms": 28.27,
+    "sheets_per_s": 35.4
+  },
+  "scatter_relief_23x512x512": {
+    "ms": 333.17,
+    "MB_per_s": 72.4
+  },
+  "phase_rand_3d_23x256x256": {
+    "ms": 7.41,
+    "vols_per_s": 135.0
+  },
+  "betti_cubical_3d_48x96x96": {
+    "ms": 6.4,
+    "vols_per_s": 156.3
+  },
+  "morse_bridge_cut_3d_48x96x96": {
+    "ms": 208.21,
+    "vols_per_s": 4.8
+  }
+}
