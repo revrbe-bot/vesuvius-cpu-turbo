@@ -16,8 +16,8 @@ Verified end-to-end (`ALL_10_SUITES_PASS`, including OME-Zarr v3 + VC3D `.tifxyz
 
 ## Visual Highlights
 - **`assets/fig1_geoseam_real_ct.png`** — On real 116 keV `PHerc. 800` (`33 x 2048 x 2048`, `8.64 um/voxel`), `geoseam_heal_3d` tracks the undulating sheet across dropout bands in `0.99 s` CPU (`561 MB/s` RAM-bandwidth bound at `2048^2`, vs `628–921 MB/s` on `512^2`). Low-intensity dropout (`CT < 52.0`) drops **`9.84%` (raw) → `1.54%` (pure 3D tracking, zero equalization) → `1.05%` (tracking + `cliff_aware_heal`)** (`cliff_frac = 1.08%`).
-- **`assets/fig2_morse_bridge.png`** — Evaluates `morse_bridge_cut_3d` on both synthetic 5-sheet benchmarks (`1x1` 16 vox: `Total = 0.5791 -> 0.9985`; `2x2` 64 vox: `Total = 0.5780 -> 0.9950`; `0/0/0` false cuts on clean/punctured/torn controls) **and** genuine `scrollprize/surface_m7_nnunet` (`epoch 4000`, `256^3`, `8.64 um/voxel`) 3D neural masks on `PHerc. 0490A` and `PHerc. 0800`, alongside exact small-component (`>=64`) baselines and a real-neural-geometry bridge-injection stress test (`PHerc. 0800`: `Betti (212, 203, 3) -> (213, 187, 3)`, `Total = 0.9576 -> 0.9998`, `TopoScore = 0.9722 -> 1.0000`, `VOI_score = 0.9027 -> 0.9993`).
-- **`assets/fig3_edgesnap_real_greek.png`** — Controlled PSF-restoration check on public `PHerc. Paris 4` (`9.6 um/voxel`): `ct_edgesnap` restores a `sigma = 4.0 px` blurred thick binary ink mask in `57 ms` CPU (`BF1@0.45, tol = 2 px`: `0.9943 -> 0.9995`, `Dice = 0.9839 -> 0.9882`, `MAE = 0.0280 -> 0.0171`, `0.00e+00` blank drift).
+- **`assets/fig2_morse_bridge.png`** — Evaluates `morse_bridge_cut_3d` on both synthetic 5-sheet benchmarks (`1x1` 16 vox: `Total = 0.5791 -> 0.9985`; `2x2` 64 vox: `Total = 0.5780 -> 0.9950`; `0/0/0` false cuts on clean/punctured/torn controls) **and** genuine `scrollprize/surface_m7_nnunet` (`epoch 4000`, `256^3`, `8.64 um/voxel`) 3D neural masks on `PHerc. 0490A` and `PHerc. 0800` (panels `b, c` show representative mid-volume slices `z=70` and `z=128`; the `7` / `2` unmodified `field=prob` cuts sit on other slices in the `256^3` volumes), alongside exact small-component (`>=64`) baselines and a real-neural-geometry bridge-injection stress test (`PHerc. 0800`: `Betti (212, 203, 3) -> (213, 187, 3)`, `Total = 0.9576 -> 0.9998`, `TopoScore = 0.9722 -> 1.0000`, `VOI_score = 0.9027 -> 0.9993`).
+- **`assets/fig3_edgesnap_real_greek.png`** — Controlled PSF-restoration check on public `PHerc. Paris 4` (`9.6 um/voxel`): `ct_edgesnap` restores a `sigma = 4.0 px` blurred thick binary ink mask in `57 ms` CPU (`BF1@0.45, tol = 2 px`: `0.9943 -> 0.9995`, `12.1x` lower boundary error from unrounded values / `11.4x` from 4-decimal rounded values, `Dice = 0.9839 -> 0.9882`, `MAE = 0.0280 -> 0.0171`, `0.00e+00` blank drift).
 - **`assets/fig4_helmholtz_dehaze.png`** — Summarizes the 10th native C/OpenMP kernel (`helmholtz_dehaze_3d`): synthetic Paganin phantom Gap-1 CNR & mineral inclusion overshoot (`4.86%` vs Wiener `59.27%`), real paired `PHerc. 0139 pag1000 -> sharp pag0` recovery (`pearson_r = 0.8333 -> 0.9083`), `2x2(+1)` factorial `b1` ablation on `PHerc. 0800_w3`, downstream frozen `surface_m7_nnunet` transfer, and the blind `sigma_z` auto-gate (`0.000000` drift on all 7 sharp/L3/air/noise controls).
 
 ## Real Neural-Mask 3D Topology Ablation (`morse_bridge_cut_3d`)
@@ -34,12 +34,14 @@ Genuine `scrollprize/surface_m7_nnunet` (`ResidualEncoderUNet`, `3d_fullres`, `e
 | `PHerc. 0800` `small-comp >=64` | `16.678%` | `(213, 187, 3) -> (55, 187, 3)` | `0` | `1,515` (`0.054%`) | — | — |
 | `PHerc. 0490A` `L3` Hessian* (`128^3`) | `11.69%` | `(123, 4681, 101) -> (243, 3892, 98)` | `-789` (`-16.9%`) | `3,334` (`1.360%`) | `661` (`5.04`) | — |
 
-*(\*Non-neural `128^3` `L3` baseline from `v0.2.2`. On `float16`-saved `m7` prob fields, sweeping `bridge_thr` across `0.04 -> 0.02 -> 0.015 -> 0.01` gives identical counts: `79` vox / `8` cuts on `PHerc. 0490A` and `16` vox / `2` cuts on `PHerc. 0800`, showing the geometric homotopy and cap-alignment guards govern selectivity.)*
+*(\*Non-neural `128^3` `L3` baseline from `v0.2.2`. On `float16`-saved `m7` prob fields, sweeping `bridge_thr` across `0.04 -> 0.02 -> 0.015 -> 0.01` gives identical counts: `79` vox / `8` cuts on `PHerc. 0490A` in `float16` — vs `74` vox / `7` cuts in `float32` above — and `16` vox / `2` cuts on `PHerc. 0800`, showing the geometric homotopy and cap-alignment guards govern selectivity.)*
 
 ### Real-Neural-Geometry Bridge-Injection Stress Test (`0.30*Topo + 0.35*SDice@1.5 + 0.35*VOI`, `field=prob`, NOT human GT)
 Injected `24` bridges (`16 x 1x1 + 8 x 2x2`, length `2–5` voxels, weak prob `0.65`) into unmodified `surface_m7_nnunet` masks:
 - **`PHerc. 0800` (`198` bridge vox):** `Betti (212, 203, 3) -> (213, 187, 3)` (**exact recovery of unmodified ref Betti `(213, 187, 3)`**); `TopoScore: 0.9722 -> 1.0000`, `SDice@1.5: 1.0000 -> 1.0000`, `VOI_score: 0.9027 -> 0.9993` (`VOI_total: 0.2048 -> 0.0013`), **`Total: 0.9576 -> 0.9998`** (`14/24` bridges severed; `32` bridge + `64` sheet vox cut = `0.0034%` FG).
 - **`PHerc. 0490A` (fragmented, `b0 = 707`, `170` bridge vox):** `Betti (707, 729, 20) -> (709, 722, 20)`; `TopoScore: 0.9968 -> 0.9991`, `SDice@1.5: 1.0000 -> 1.0000`, `VOI_score: 0.9994 -> 0.9989`, **`Total: 0.9988 -> 0.9993`** (`2/24` severed; `2` bridge + `103` sheet vox cut).
+
+*Why cuts include sheet voxels & how `PHerc. 0800` hits exact ref Betti:* Local Dinic min-cut severs whichever minimal-capacity bottleneck lies inside the cap-guarded 3D ROI — so when adjacent sheet-wall voxels have lower probability than a `0.65`-prob injected bridge, the cut crosses the weaker wall (`32` bridge + `64` sheet vox on `0800`; `2 + 103` on `0490A`). On `PHerc. 0800`, the `24` injected bridges changed topology by `b0: -1, b1: +16` (`(213, 187, 3) -> (212, 203, 3)`); severing `14/24` bridges together with `2` pre-existing local necks restored `(213, 187, 3)` identically.
 
 ## 10th Native Kernel: `helmholtz_dehaze_3d` (4-Part Deterministic CPU Ablation)
 `helmholtz_dehaze_3d` (`vesuvius_cpu_turbo/csrc/helmholtz_dehaze.c`, zero mandatory Intel/MKL/FFTW) provides two clean modes:
@@ -84,7 +86,12 @@ Injected `24` bridges (`16 x 1x1 + 8 x 2x2`, length `2–5` voxels, weak prob `0
 
 *(\*Optional log-domain outlier compression trades mineral attenuation fidelity `590 -> 198.2` for stronger spike suppression and sheet separation.)*
 
+- **Pareto framing:** `mode="topo_tangent"` (`comb_lin_cp_10_5`) is a deliberate **contrast-vs-topology Pareto compromise** rather than a strict winner on every single sub-metric: on `PHerc. 0800_w3`, `tangent_only_cp` (`6+3`) achieves lower `b1` (`4,715` vs `6,501`) at softer axial contrast (`gz_std = 16.89` vs `18.48` raw and `23.18` combined); on the synthetic phantom, `comb_lin_cp_10_5` lifts `gap1 CNR` (`2.01 -> 2.78`) while trading slightly lower `gap2/gap3 CNR` (`7.92 -> 6.09`, `11.17 -> 7.55`) and leaving `b0 = 3` (vs `comb_log_hetero_cp` reaching `b0 = 5` at higher `b1 = 87` and compressed mineral peak `590 -> 198.2`).
+
 ### (C) Blind `sigma_z` Auto-Gate Identity Table & Throughput (`DC = 1.000000` on every row)
+Exact estimator and linear gate ramp in `helmholtz_dehaze.c`:
+`sigma_z = 1.4826 * median(|u[z-1] - 2u[z] + u[z+1]| / MAD(u)) / sqrt(6)`,
+`applied_scale = clip((0.265 - sigma_z) / 0.129, 0.0, 1.0)` (exact identity when `applied_scale <= 0.02`; e.g., `PHerc. 0800_w3: (0.265 - 0.1701) / 0.129 = 0.736`).
 | Volume | Shape | `sigma_z` | `applied_scale` | `max \|diff\|` |
 |---|---|---:|---:|---:|
 | `PHerc. 0139 pag0` (sharp ref) | `23 x 512 x 512` | `0.3379` | `0.000` | **`0.000000`** |
