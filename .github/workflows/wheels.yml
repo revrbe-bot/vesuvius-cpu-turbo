@@ -25,7 +25,7 @@ jobs:
             arch: x86_64
           - os: ubuntu-24.04-arm
             arch: aarch64
-          - os: macos-14
+          - os: macos-latest
             arch: arm64
           - os: windows-latest
             arch: AMD64
@@ -50,9 +50,9 @@ jobs:
           # bundling, avoiding runtime clashes with PyTorch/NumPy/SciPy libomp).
           # NOTE: macOS wheels have not been tested locally; verify on GitHub Actions before release.
           CIBW_ENVIRONMENT_MACOS: "VCT_FFT=builtin VCT_REQUIRE_NATIVE=1 VCT_ARCH='' CUDA_VISIBLE_DEVICES=-1 OMP_NUM_THREADS=4"
-          # Windows CI wheels compile with standard MSVC cl (zero Intel oneAPI requirement);
-          # add delvewheel repair step only if a target VM lacks the VC++ OpenMP runtime (vcomp140.dll).
-          CIBW_ENVIRONMENT_WINDOWS: "CC=cl VCT_FFT=builtin VCT_REQUIRE_NATIVE=1 VCT_ARCH='' CUDA_VISIBLE_DEVICES=-1 OMP_NUM_THREADS=4"
+          # Windows CI wheels compile with MinGW gcc (full C99 + OpenMP 4.5; MSVC cl rejects
+          # OpenMP 3+/4.5 loop syntax with C3015). Zero Intel oneAPI requirement.
+          CIBW_ENVIRONMENT_WINDOWS: "CC=gcc VCT_FFT=builtin VCT_REQUIRE_NATIVE=1 VCT_ARCH='' CUDA_VISIBLE_DEVICES=-1 OMP_NUM_THREADS=4"
           CIBW_TEST_REQUIRES: "zarr>=2.16"
           CIBW_TEST_COMMAND: "python {project}/tests/test_smoke_and_invariants.py && python {project}/tests/test_v040_features.py"
 
