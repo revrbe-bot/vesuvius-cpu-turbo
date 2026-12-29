@@ -1,0 +1,63 @@
+name: Wheels
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+env:
+  CUDA_VISIBLE_DEVICES: "-1"
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+  VCT_FFT: "builtin"
+  VCT_REQUIRE_NATIVE: "1"
+
+jobs:
+  build_wheels:
+    name: Build wheels on ${{ matrix.os }} (${{ matrix.arch || 'native' }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+          - os: macos-14
+            arch: arm64
+          - os: windows-latest
+            arch: AMD64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build wheels with cibuildwheel
+        uses: pypa/cibuildwheel@v2.22
+        env:
+          # Native libs are loaded via ctypes (zero libpython ABI dependency), so
+          # setup.py emits one universal py3-none-<platform> wheel per OS/arch.
+          CIBW_BUILD: "cp312-*"
+          CIBW_SKIP: "*-win32 *-manylinux_i686 *-musllinux_*"
+          CIBW_ARCHS_LINUX: ${{ matrix.arch }}
+          CIBW_ARCHS_MACOS: arm64
+          CIBW_ARCHS_WINDOWS: AMD64
+          # Portable baseline (avoid -march=native SIGILL on older end-user CPUs).
+          CIBW_ENVIRONMENT_LINUX: "VCT_FFT=builtin VCT_REQUIRE_NATIVE=1 VCT_ARCH=-mtune=generic CUDA_VISIBLE_DEVICES=-1 OMP_NUM_THREADS=4"
+          # macOS arm64 wheels build single-threaded intentionally (no Homebrew libomp.dylib
+          # bundling, avoiding runtime clashes with PyTorch/NumPy/SciPy libomp).
+          # NOTE: macOS wheels have not been tested locally; verify on GitHub Actions before release.
+          CIBW_ENVIRONMENT_MACOS: "VCT_FFT=builtin VCT_REQUIRE_NATIVE=1 VCT_ARCH='' CUDA_VISIBLE_DEVICES=-1 OMP_NUM_THREADS=4"
+          # Windows CI wheels compile with standard MSVC cl (zero Intel oneAPI requirement);
+          # add delvewheel repair step only if a target VM lacks the VC++ OpenMP runtime (vcomp140.dll).
+          CIBW_ENVIRONMENT_WINDOWS: "CC=cl VCT_FFT=builtin VCT_REQUIRE_NATIVE=1 VCT_ARCH='' CUDA_VISIBLE_DEVICES=-1 OMP_NUM_THREADS=4"
+          CIBW_TEST_REQUIRES: "zarr>=2.16"
+          CIBW_TEST_COMMAND: "python {project}/tests/test_smoke_and_invariants.py && python {project}/tests/test_v040_features.py"
+
+      - name: Upload wheel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.os }}-${{ matrix.arch }}
+          path: wheelhouse/*.whl
