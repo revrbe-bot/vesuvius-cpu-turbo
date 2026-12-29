@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes
 import glob
 import os
+import shutil
 import warnings
 from pathlib import Path
 
@@ -38,19 +39,32 @@ def load_native_lib(lib_path: Path, uses_mkl: bool = False) -> ctypes.CDLL:
     if not lib_path.exists():
         raise FileNotFoundError(f"Missing {lib_path}; run 'python build_native.py' to compile native kernels.")
     if os.name == "nt":
-        patterns = [r"C:\Program Files (x86)\Intel\oneAPI\compiler\*\bin"]
+        extra_dirs: list[str] = [str(lib_path.parent)]
+        patterns = [
+            r"C:\Program Files (x86)\Intel\oneAPI\compiler\*\bin",
+            r"C:\msys64\ucrt64\bin",
+            r"C:\msys64\mingw64\bin",
+        ]
         if uses_mkl:
             patterns.append(r"C:\Program Files (x86)\Intel\oneAPI\mkl\*\bin")
-        extra_dirs: list[str] = []
+        for tool in (os.environ.get("CC", "").strip(), "gcc", "clang"):
+            if not tool:
+                continue
+            resolved = shutil.which(tool) or (tool if os.path.isfile(tool) else None)
+            if resolved:
+                tdir = os.path.dirname(os.path.abspath(resolved))
+                if os.path.isdir(tdir) and tdir not in extra_dirs:
+                    extra_dirs.append(tdir)
         for pattern in patterns:
             for directory in sorted(glob.glob(pattern)):
-                if os.path.isdir(directory):
+                if os.path.isdir(directory) and directory not in extra_dirs:
                     extra_dirs.append(directory)
-                    if hasattr(os, "add_dll_directory"):
-                        try:
-                            os.add_dll_directory(directory)
-                        except OSError:
-                            pass
+        for directory in extra_dirs:
+            if hasattr(os, "add_dll_directory"):
+                try:
+                    os.add_dll_directory(directory)
+                except OSError:
+                    pass
         if extra_dirs:
             cur = os.environ.get("PATH", "")
             missing = [d for d in extra_dirs if d.lower() not in cur.lower()]
