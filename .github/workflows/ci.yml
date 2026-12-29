@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CUDA_VISIBLE_DEVICES: "-1"
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+  VCT_FFT: "builtin"
+  VCT_REQUIRE_NATIVE: "1"
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-14, windows-latest]
+        python-version: ["3.10", "3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package and optional Zarr support
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[zarr,dev]" --no-build-isolation
+
+      - name: Compile all 10 native kernels (VCT_FFT=builtin)
+        shell: bash
+        run: |
+          # macOS CI tests the default single-threaded build (no libomp bundling).
+          VCT_FFT=builtin VCT_ARCH="" python build_native.py
+
+      - name: Check CLI info
+        run: vesuvius-turbo info
+
+      - name: Run core invariant suite (10 suites)
+        run: python tests/test_smoke_and_invariants.py
+
+      - name: Run v0.4.0 integration, fallback, report, and halo tests
+        run: python tests/test_v040_features.py
+
+      - name: Smoke-test quickstart examples
+        run: |
+          python examples/01_cut_bridges_quickstart.py
+          python examples/02_helmholtz_dehaze_quickstart.py
+          python examples/03_heal_tifxyz_zarr_pipeline.py
+          python examples/04_reproduce_public_benchmarks.py
