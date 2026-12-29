@@ -393,7 +393,7 @@ def format_report_markdown(rep: dict[str, Any]) -> str:
         if "betti_before" in topo and "betti_after" in topo:
             bb, ba, bd = topo["betti_before"], topo["betti_after"], topo.get("betti_delta", {})
             lines.append(
-                f"| Betti `(b0, b1, b2)` | `({bb['b0']}, {bb['b1']}, {bb['b2']}) -> ({ba['b0']}, {ba['b1']}, {ba['b2']})` (`Δ={bd.get('db0', 0):+d}, {bd.get('db1', 0):+d}, {bd.get('db2', 0):+d}`) |"
+                f"| Betti `(b0, b1, b2)` | `({bb['b0']}, {bb['b1']}, {bb['b2']}) -> ({ba['b0']}, {ba['b1']}, {ba['b2']})` (`delta={bd.get('db0', 0):+d}, {bd.get('db1', 0):+d}, {bd.get('db2', 0):+d}`) |"
             )
         if "voxels_cut" in topo:
             pct = f" (`{topo['pct_fg_cut']:.4f}%` FG)" if "pct_fg_cut" in topo else ""
