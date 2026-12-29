@@ -40,16 +40,3 @@ Verified end-to-end (`ALL_9_SUITES_PASS`, including OME-Zarr v3 + VC3D `.tifxyz`
 - **Verification:** `python build_native.py && python tests/test_smoke_and_invariants.py` (`ALL_9_SUITES_PASS`) and `python benchmarks/run_benchmarks.py`
 
 ---
-
-## Short Discord Post
-
-> Open-sourced **`vesuvius-cpu-turbo`** (MIT, pure CPU, zero PyTorch/CUDA, **zero mandatory Intel/MKL**) — 9 native C/OpenMP kernels for Herculaneum scroll geometry, topology, triage, and null testing, verified on both **Windows (`icx + oneMKL`)** and **Linux (`Ubuntu 24.04, gcc 13.3.0`, built-in portable FFT)**:
-> - **VC3D `.tifxyz` + OME-Zarr CLI (`vesuvius-turbo`):** `survey`, `heal-surface` (minimal-bbox streaming), `cut-bridges` (halo-tiled), `screen`, `edgesnap`, `info` (`pip install -e ".[zarr]"`)
-> - **`ct_sieve_u8`** fast `uint8` CT screening (`11.1 GB/s` Win / `10.4 GB/s` Linux, 4 threads) + conformal recall quantiles
-> - **`geoseam_heal_3d` + `fresnel_surface_lock`** (`921 MB/s` Win / `1,092 MB/s` Linux) — real `PHerc. 800` dropout drops `9.84% -> 1.05%` (`9.4x`)
-> - **`morse_bridge`** (`betti_cubical_3d`: `5.57–6.40 ms / 48x96^2`) — exact 3D cubical homology + homotopy-guarded Dinic min-cut bridge cutter (`TopoScore 0.40 -> 1.00`, `Total 0.579 -> 0.999`, `0` false cuts on clean/punctured/torn controls)
-> - **`ewa_pullback_2d`** (`3,327–3,455 patches/s`, `0.30 ms/256^2`) — Jacobian-aware anisotropic `SL(2, R)` pullback
-> - **`phase_rand_3d`** exact Hermitian chiral null (`PSD err <= 4.6e-07`, `7.4 ms` MKL / `30.3 ms` built-in FFT) + **`ct_edgesnap`** (`BF1 0.9943 -> 0.9995`, `0.00` blank drift on `PHerc. Paris 4`)
-> - **`greek_column_comb`** (Bessel-$K_1$ null threshold) + **`compute_scatter_relief`** (11-ch polarity/gain-invariant 3D descriptor)
->
-> Repo: https://github.com/revrbe-bot/vesuvius-cpu-turbo — includes C sources + `vct_fft.h` (`oneMKL` → `FFTW3` → zero-dep C99 FFT), prebuilt Windows DLLs, cross-platform `build_native.py`, 8-suite tests, benchmarks, and real-CT before/after figures.
