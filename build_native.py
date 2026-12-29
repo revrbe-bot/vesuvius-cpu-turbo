@@ -95,9 +95,9 @@ def _requested_fft() -> str:
 
 
 def _select_arch_flag() -> list[str]:
-    env_arch = os.environ.get("VCT_ARCH", "").strip()
-    if env_arch:
-        return env_arch.split()
+    if "VCT_ARCH" in os.environ:
+        val = os.environ["VCT_ARCH"].strip()
+        return val.split() if val else []
     mach = platform.machine().lower()
     if mach in ("x86_64", "amd64", "x64"):
         return ["-march=native"]

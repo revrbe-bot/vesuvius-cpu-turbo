@@ -9,7 +9,7 @@ from typing import Any, Callable
 import numpy as np
 from scipy import ndimage as ndi
 
-from ._loader import load_native_lib, native_lib_path
+from ._loader import load_native_lib, native_lib_path, warn_native_fallback
 
 __all__ = ["ct_edgesnap", "phase_rand_3d", "orthnull_chiral"]
 
@@ -71,11 +71,41 @@ def ct_edgesnap(
     return out
 
 
+def _phase_rand_3d_py(v: np.ndarray, seed: int) -> np.ndarray:
+    """Exact Hermitian-symmetric 3D phase randomization via NumPy R2C FFT."""
+    if v.ndim != 3 or v.shape[0] < 4 or v.shape[1] < 8 or v.shape[2] < 8:
+        raise RuntimeError(f"vct_phase_rand_3d_f32 invalid volume shape {v.shape}")
+    mu = float(np.mean(v, dtype=np.float64))
+    vc = (v - mu).astype(np.float64, copy=False)
+    spec = np.fft.rfftn(vc)
+    mag = np.abs(spec)
+    rng = np.random.default_rng(int(seed) & 0xFFFFFFFFFFFFFFFF)
+    noise_spec = np.fft.rfftn(rng.standard_normal(v.shape))
+    n_mag = np.abs(noise_spec)
+    phase = np.where(n_mag > 1e-12, noise_spec / np.maximum(n_mag, 1e-12), 1.0 + 0.0j)
+    # Preserve DC identically (already zero-mean, kept explicit for exactness).
+    phase[0, 0, 0] = 1.0 + 0.0j
+    rand_spec = mag * phase
+    # Enforce real DC; conjugate symmetry across kx=0 and Nyquist follows from real noise_spec.
+    rand_spec[0, 0, 0] = spec[0, 0, 0]
+    out = np.fft.irfftn(rand_spec, s=v.shape) + mu
+    return np.ascontiguousarray(out, dtype=np.float32)
+
+
 def phase_rand_3d(vol: np.ndarray, *, seed: int = 1) -> np.ndarray:
-    """Generate a 3D Fourier-amplitude-matched phase-randomized surrogate volume."""
+    """Generate a 3D Fourier-amplitude-matched phase-randomized surrogate volume.
+
+    Falls back to a pure-NumPy Hermitian R2C FFT implementation with a
+    ``RuntimeWarning`` if the native C99/OpenMP library is unavailable.
+    """
     v = np.ascontiguousarray(vol, dtype=np.float32)
+    try:
+        lib = _get_lib()
+    except (FileNotFoundError, OSError) as exc:
+        warn_native_fallback("phase_rand_3d", exc)
+        return _phase_rand_3d_py(v, seed=int(seed))
     out = np.empty_like(v)
-    rc = int(_get_lib().vct_phase_rand_3d_f32(
+    rc = int(lib.vct_phase_rand_3d_f32(
         v.ctypes.data, v.shape[0], v.shape[1], v.shape[2],
         int(seed) & 0xFFFFFFFFFFFFFFFF, out.ctypes.data,
     ))

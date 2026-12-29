@@ -269,13 +269,26 @@ def cut_bridges_volume(
 
     D, H, W = mask.shape
     bd, bh, bw = (int(block_size[0]), int(block_size[1]), int(block_size[2]))
+    st_struct = np.ones((3, 3, 3), dtype=bool)
     if D <= bd and H <= bh and W <= bw:
         out, st = morse_bridge_cut_3d(mask, field, **kwargs)
         n_blocks = 1
+        cut_mask = (mask > 0) & (out == 0)
+        n_vcut = int(cut_mask.sum())
+        if n_vcut == 0:
+            n_unique_cuts = 0
+        else:
+            _, n_unique_cuts = ndi.label(cut_mask, structure=st_struct)
+            n_unique_cuts = int(n_unique_cuts)
+        st = dict(st)
+        st["n_unique_cut_components"] = n_unique_cuts
+        st["n_block_cuts_with_halo"] = int(st["n_accepted"])
+        st["n_block_candidates_with_halo"] = int(st["n_candidates"])
     else:
         out = mask.copy()
-        n_cand = 0
-        n_acc = 0
+        n_cand_halo = 0
+        n_acc_halo = 0
+        n_owned_cuts = 0
         b_max = 0.0
         n_blocks = 0
         h = max(0, int(halo))
@@ -295,14 +308,40 @@ def cut_bridges_volume(
                     iy0, iy1 = y0 - ey0, y1 - ey0
                     ix0, ix1 = x0 - ex0, x1 - ex0
                     out[z0:z1, y0:y1, x0:x1] = sub_out[iz0:iz1, iy0:iy1, ix0:ix1]
-                    n_cand += int(sb["n_candidates"])
-                    n_acc += int(sb["n_accepted"])
+                    if not compute_betti:
+                        sub_cut = (sub_m > 0) & (sub_out == 0)
+                        if sub_cut.any():
+                            lbl, n_sub = ndi.label(sub_cut, structure=st_struct)
+                            slices = ndi.find_objects(lbl)
+                            for cid, sl in enumerate(slices, start=1):
+                                if sl is None:
+                                    continue
+                                cz_loc, cy_loc, cx_loc = np.nonzero(lbl[sl] == cid)
+                                cz = float(cz_loc.mean()) + sl[0].start
+                                cy = float(cy_loc.mean()) + sl[1].start
+                                cx = float(cx_loc.mean()) + sl[2].start
+                                if iz0 <= cz < iz1 and iy0 <= cy < iy1 and ix0 <= cx < ix1:
+                                    n_owned_cuts += 1
+                    n_cand_halo += int(sb["n_candidates"])
+                    n_acc_halo += int(sb["n_accepted"])
                     b_max = max(b_max, float(sb["bridgeness_max"]))
                     n_blocks += 1
+        cut_mask = (mask > 0) & (out == 0)
+        n_vcut = int(cut_mask.sum())
+        if n_vcut == 0:
+            n_unique_cuts = 0
+        elif compute_betti:
+            _, n_unique_cuts = ndi.label(cut_mask, structure=st_struct)
+            n_unique_cuts = int(n_unique_cuts)
+        else:
+            n_unique_cuts = int(n_owned_cuts)
         st = dict(
-            n_candidates=n_cand,
-            n_accepted=n_acc,
-            n_voxels_cut=int(((mask > 0) & (out == 0)).sum()),
+            n_candidates=n_cand_halo,
+            n_accepted=n_unique_cuts,
+            n_unique_cut_components=n_unique_cuts,
+            n_block_cuts_with_halo=n_acc_halo,
+            n_block_candidates_with_halo=n_cand_halo,
+            n_voxels_cut=n_vcut,
             bridgeness_max=b_max,
         )
 

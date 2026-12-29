@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from ._loader import load_native_lib, native_lib_path
+from ._loader import load_native_lib, native_lib_path, warn_native_fallback
 
 __all__ = [
     "helmholtz_dehaze_3d",
@@ -53,6 +53,168 @@ def _get_lib() -> ctypes.CDLL:
     return lib
 
 
+def _compute_stats_py(arr: np.ndarray) -> tuple[float, float, float, float]:
+    mean_v = float(np.mean(arr, dtype=np.float64))
+    std_v = float(np.sqrt(max(float(np.mean((arr.astype(np.float64) - mean_v) ** 2)), 1e-12)))
+    flat = arr.ravel()
+    step = max(1, flat.size // 24000)
+    smp = np.sort(flat[::step])
+    ns = smp.size
+    med = float(smp[ns // 2])
+    p01 = float(smp[int(0.01 * (ns - 1))])
+    ad = np.sort(np.abs(smp - np.float32(med)))
+    mad = float(ad[ns // 2]) * 1.4826
+    return mean_v, std_v, mad, p01
+
+
+def _estimate_sigma_z_py(arr: np.ndarray, mad: float) -> float:
+    if mad < 1e-4 or arr.shape[0] < 3:
+        return 1.0
+    d2 = arr[:-2] - np.float32(2.0) * arr[1:-1] + arr[2:]
+    flat = d2.ravel()
+    step = max(1, flat.size // 24000)
+    smp = np.sort(np.abs(flat[::step] * np.float32(1.0 / mad)))
+    return float(smp[smp.size // 2]) * 1.4826 / float(np.sqrt(6.0))
+
+
+def _helmholtz_deblur_py(
+    arr: np.ndarray,
+    *,
+    az: float,
+    axy: float,
+    gamma_damp: float,
+    log_compress: float,
+    hetero_weights: bool,
+    blind_scale: bool,
+    match_std: bool,
+    floor_clip: float | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Pure-NumPy fallback matching ``vct_helmholtz_dehaze_f32`` for ``mode='deblur'``."""
+    mean_v, std_v, mad_v, p01_v = _compute_stats_py(arr)
+    if std_v < 1e-6 or mad_v < 1e-4:
+        return arr.copy(), np.array([0.0, 0.0, mean_v, mean_v, 0.0], dtype=np.float32)
+
+    sig_z = _estimate_sigma_z_py(arr, mad_v)
+    scale = float(np.clip((0.265 - sig_z) / 0.129, 0.0, 1.0)) if blind_scale else 1.0
+    if scale <= 0.02:
+        return arr.copy(), np.array([sig_z, scale, mean_v, mean_v, 0.0], dtype=np.float32)
+
+    az0 = az * scale
+    axy0 = axy * scale
+
+    def _lap_components(u: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        up = np.pad(u, ((1, 1), (1, 1), (1, 1)), mode="edge")
+        uc = up[1:-1, 1:-1, 1:-1]
+        lz = up[2:, 1:-1, 1:-1] + up[:-2, 1:-1, 1:-1] - 2.0 * uc
+        lxy = (
+            up[1:-1, 2:, 1:-1] + up[1:-1, :-2, 1:-1]
+            + up[1:-1, 1:-1, 2:] + up[1:-1, 1:-1, :-2] - 4.0 * uc
+        )
+        return lz, lxy
+
+    # Fast constant-coefficient linear/Huber path
+    if not hetero_weights and log_compress <= 1e-4 and not match_std and floor_clip is None:
+        if az0 > 0.0 or axy0 > 0.0:
+            lz, lxy = _lap_components(arr)
+            du = -(az0 * lz + axy0 * lxy)
+            if gamma_damp > 0.0:
+                sdu = float(np.sqrt(np.mean(du.astype(np.float64) ** 2))) + 1e-5
+                dh = du / (1.0 + (gamma_damp / sdu) * np.abs(du))
+                dm = float(np.mean(dh, dtype=np.float64))
+                out = (arr + (dh - dm)).astype(np.float32, copy=False)
+            else:
+                out = (arr + du).astype(np.float32, copy=False)
+        else:
+            out = arr.copy()
+        mean_out = float(np.mean(out, dtype=np.float64))
+        return out, np.array([sig_z, scale, mean_v, mean_out, 0.0], dtype=np.float32)
+
+    # General deblur path (optional log outlier compression / match_std / floor_clip / hetero)
+    un = (arr - mean_v) / std_v
+    if hetero_weights:
+        from scipy import ndimage as ndi
+
+        us = ndi.gaussian_filter(un, sigma=0.7, mode="nearest")
+        gz = np.gradient(us, axis=0)
+        gy = np.gradient(us, axis=1)
+        gx = np.gradient(us, axis=2)
+        gm = np.sqrt(gz * gz + gy * gy + gx * gx)
+        gp90 = float(np.percentile(gm.ravel()[:: max(1, gm.size // 20000)], 90.0)) + 1e-5
+        gs = np.minimum(gm / gp90, 1.5)
+        wc = np.exp(-0.5 * ((us - 0.15) / 1.05) ** 2)
+        wb = gs * np.exp(-0.5 * ((us + 0.55) / 0.55) ** 2)
+        wi = 1.0 / (1.0 + np.exp(-2.5 * (us - 1.45)))
+        wa = 1.0 / (1.0 + np.exp(2.5 * (us + 1.05)))
+        mult = np.clip(0.58 + 0.62 * wc + 0.50 * wb - 0.28 * wi - 0.28 * wa, 0.25, 1.75)
+        az_map = az0 * mult
+        axy_map = axy0 * mult
+    else:
+        az_map = None
+        axy_map = None
+
+    def _div_a_grad(u: np.ndarray) -> np.ndarray:
+        if az_map is None:
+            lz, lxy = _lap_components(u)
+            return az0 * lz + axy0 * lxy
+        acc = np.zeros_like(u, dtype=np.float32)
+        acc[:-1] += 0.5 * (az_map[:-1] + az_map[1:]) * (u[1:] - u[:-1])
+        acc[1:] += 0.5 * (az_map[1:] + az_map[:-1]) * (u[:-1] - u[1:])
+        acc[:, :-1] += 0.5 * (axy_map[:, :-1] + axy_map[:, 1:]) * (u[:, 1:] - u[:, :-1])
+        acc[:, 1:] += 0.5 * (axy_map[:, 1:] + axy_map[:, :-1]) * (u[:, :-1] - u[:, 1:])
+        acc[:, :, :-1] += 0.5 * (axy_map[:, :, :-1] + axy_map[:, :, 1:]) * (u[:, :, 1:] - u[:, :, :-1])
+        acc[:, :, 1:] += 0.5 * (axy_map[:, :, 1:] + axy_map[:, :, :-1]) * (u[:, :, :-1] - u[:, :, 1:])
+        return acc
+
+    if log_compress > 1e-4:
+        u_air = (p01_v - mean_v) / std_v
+        sh = np.clip(un - u_air, 0.0, 6.0)
+        tmp = np.exp(-log_compress * sh).astype(np.float32)
+        du = -_div_a_grad(tmp)
+        if gamma_damp > 0.0:
+            sdi = float(np.sqrt(np.mean(du.astype(np.float64) ** 2))) + 1e-5
+            du = du / (1.0 + (gamma_damp / sdi) * np.abs(du))
+        ih = np.clip(tmp + du, float(np.exp(-log_compress * 6.5)), 1.02)
+        mu = np.log(ih) * (-1.0 / log_compress)
+    else:
+        du = -_div_a_grad(un)
+        if gamma_damp > 0.0:
+            sdu = float(np.sqrt(np.mean(du.astype(np.float64) ** 2))) + 1e-5
+            du = du / (1.0 + (gamma_damp / sdu) * np.abs(du))
+        mu = un + du
+
+    if floor_clip is not None:
+        mu = np.maximum(mu, float(floor_clip))
+    om = float(np.mean(mu, dtype=np.float64))
+    if match_std:
+        ov = max(float(np.mean((mu.astype(np.float64) - om) ** 2)), 1e-12)
+        out = ((mu - om) * (std_v / np.sqrt(ov)) + mean_v).astype(np.float32)
+    else:
+        out = ((mu - om) * std_v + mean_v).astype(np.float32)
+    mean_out = float(np.mean(out, dtype=np.float64))
+    return out, np.array([sig_z, scale, mean_v, mean_out, 0.0], dtype=np.float32)
+
+
+def _wiener_iso_3d_py(arr: np.ndarray, *, alpha: float, lam: float) -> np.ndarray:
+    mean_v, std_v, _, _ = _compute_stats_py(arr)
+    if std_v < 1e-6:
+        return arr.copy()
+    D, H, W = arr.shape
+    un = (arr - mean_v) / std_v
+    spec = np.fft.rfftn(un)
+    kz = np.arange(D, dtype=np.float32)
+    kz = np.where(kz <= D // 2, kz, kz - D)
+    ky = np.arange(H, dtype=np.float32)
+    ky = np.where(ky <= H // 2, ky, ky - H)
+    kx = np.arange(W // 2 + 1, dtype=np.float32)
+    lz = 2.0 * (1.0 - np.cos(2.0 * np.pi * kz / float(D)))[:, None, None]
+    ly = 2.0 * (1.0 - np.cos(2.0 * np.pi * ky / float(H)))[None, :, None]
+    lx = 2.0 * (1.0 - np.cos(2.0 * np.pi * kx / float(W)))[None, None, :]
+    hf = 1.0 / (1.0 + float(alpha) * (lz + ly + lx))
+    g = hf / (hf * hf + float(lam))
+    out = np.fft.irfftn(spec * g, s=(D, H, W)).astype(np.float32)
+    return (out * std_v + mean_v).astype(np.float32)
+
+
 def helmholtz_dehaze_3d(
     vol: np.ndarray,
     *,
@@ -73,6 +235,10 @@ def helmholtz_dehaze_3d(
     return_meta: bool = False,
 ) -> np.ndarray | tuple[np.ndarray, dict[str, Any]]:
     """Apply Huber-damped Helmholtz de-hazing to a 3D float32 volume.
+
+    Falls back to a pure-NumPy implementation with a ``RuntimeWarning`` when
+    ``mode="deblur"`` (and ``tan_iters=0``) if the native C99/OpenMP library is
+    unavailable. ``mode="topo_tangent"`` requires the compiled native kernel.
 
     Parameters
     ----------
@@ -124,16 +290,39 @@ def helmholtz_dehaze_3d(
     use_fl = 1 if floor_clip is not None else 0
     fl = float(floor_clip) if floor_clip is not None else 0.0
 
-    rc = int(_get_lib().vct_helmholtz_dehaze_f32(
-        arr.ctypes.data, D, H, W,
-        az, axy, float(gamma_damp), float(log_compress),
-        1 if blind_scale else 0, 1 if hetero_weights else 0,
-        ti, tp, float(tan_step), 1 if planarity_gate else 0,
-        1 if match_std else 0, fl, use_fl,
-        out.ctypes.data, meta_buf.ctypes.data,
-    ))
-    if rc != 0:
-        raise RuntimeError(f"vct_helmholtz_dehaze_f32 failed with status {rc}")
+    used_fallback = False
+    try:
+        lib = _get_lib()
+    except (FileNotFoundError, OSError) as exc:
+        if mode != "deblur" or ti > 0 or tp > 0:
+            raise RuntimeError(
+                f"helmholtz_dehaze_3d(mode={mode!r}) requires the compiled native library "
+                f"libhelmholtz_dehaze ({exc}). Run 'python build_native.py' or use mode='deblur'."
+            ) from exc
+        warn_native_fallback("helmholtz_dehaze_3d[deblur]", exc)
+        out, meta_buf = _helmholtz_deblur_py(
+            arr,
+            az=az,
+            axy=axy,
+            gamma_damp=float(gamma_damp),
+            log_compress=float(log_compress),
+            hetero_weights=hetero_weights,
+            blind_scale=blind_scale,
+            match_std=match_std,
+            floor_clip=floor_clip,
+        )
+        used_fallback = True
+    else:
+        rc = int(lib.vct_helmholtz_dehaze_f32(
+            arr.ctypes.data, D, H, W,
+            az, axy, float(gamma_damp), float(log_compress),
+            1 if blind_scale else 0, 1 if hetero_weights else 0,
+            ti, tp, float(tan_step), 1 if planarity_gate else 0,
+            1 if match_std else 0, fl, use_fl,
+            out.ctypes.data, meta_buf.ctypes.data,
+        ))
+        if rc != 0:
+            raise RuntimeError(f"vct_helmholtz_dehaze_f32 failed with status {rc}")
 
     if not return_meta:
         return out
@@ -150,6 +339,7 @@ def helmholtz_dehaze_3d(
         mean_out=mean_out,
         dc_ratio=float(mean_out / mean_in) if abs(mean_in) > 1e-6 else 1.0,
         mean_planarity=float(meta_buf[4]),
+        backend="numpy_fallback" if used_fallback else "native",
     )
     return out, meta
 
@@ -160,13 +350,18 @@ def wiener_iso_3d(
     alpha: float = 1.17,
     lam: float = 0.005,
 ) -> np.ndarray:
-    """Portable 3D R2C FFT isotropic Wiener baseline (uses ``vct_fft.h``)."""
+    """Portable 3D R2C FFT isotropic Wiener baseline (uses ``vct_fft.h`` or NumPy fallback)."""
     arr = np.ascontiguousarray(vol, dtype=np.float32)
     if arr.ndim != 3:
         raise ValueError(f"Expected 3D array (D, H, W), got shape {arr.shape}.")
     D, H, W = arr.shape
+    try:
+        lib = _get_lib()
+    except (FileNotFoundError, OSError) as exc:
+        warn_native_fallback("wiener_iso_3d", exc)
+        return _wiener_iso_3d_py(arr, alpha=float(alpha), lam=float(lam))
     out = np.empty_like(arr)
-    rc = int(_get_lib().vct_wiener_iso_3d_f32(
+    rc = int(lib.vct_wiener_iso_3d_f32(
         arr.ctypes.data, D, H, W, float(alpha), float(lam), out.ctypes.data,
     ))
     if rc != 0:

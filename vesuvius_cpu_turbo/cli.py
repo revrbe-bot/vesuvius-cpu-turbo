@@ -14,8 +14,18 @@ from . import __version__
 from ._loader import load_native_lib, native_lib_path
 from .helmholtz_dehaze import helmholtz_dehaze_3d
 from .orthnull_edgesnap import ct_edgesnap
+from .report import (
+    format_report_markdown,
+    format_report_text,
+    quality_report,
+    report_to_json,
+)
 from .stream_metric import stream_tifxyz_metric
-from .zarr_io import cut_bridges_volume, heal_tifxyz_from_volume, save_volume, screen_zarr_volume
+from .villa_adapter import (
+    postprocess_villa_surface,
+    preprocess_villa_slab,
+)
+from .zarr_io import cut_bridges_volume, heal_tifxyz_from_volume, open_volume, save_volume, screen_zarr_volume
 
 _NATIVE_SPECS = (
     ("libtifxyz_metric", False),
@@ -184,7 +194,6 @@ def _cmd_edgesnap(args: argparse.Namespace) -> int:
 
 
 def _cmd_dehaze(args: argparse.Namespace) -> int:
-    from .zarr_io import open_volume
     vol = np.asarray(open_volume(args.volume, level=args.level), dtype=np.float32)
     out_vol, meta = helmholtz_dehaze_3d(
         vol,
@@ -199,6 +208,82 @@ def _cmd_dehaze(args: argparse.Namespace) -> int:
     payload["output"] = str(out)
     payload["shape"] = list(out_vol.shape)
     print(json.dumps(payload, indent=2, default=_json_default))
+    return 0
+
+
+def _emit_report(rep: dict[str, Any], fmt: str, out_path: str | None) -> None:
+    if fmt == "json":
+        text = report_to_json(rep)
+    elif fmt == "markdown":
+        text = format_report_markdown(rep)
+    else:
+        text = format_report_text(rep)
+    if out_path:
+        p = Path(out_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    print(text)
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    mb = None if not args.mask_before else np.asarray(open_volume(args.mask_before, level=args.level))
+    ma = None if not args.mask_after else np.asarray(open_volume(args.mask_after, level=args.level))
+    gt = None if not args.gt_mask else np.asarray(open_volume(args.gt_mask, level=args.level))
+    vb = None if not args.vol_before else np.asarray(open_volume(args.vol_before, level=args.level), dtype=np.float32)
+    va = None if not args.vol_after else np.asarray(open_volume(args.vol_after, level=args.level), dtype=np.float32)
+    cut_stats = json.loads(Path(args.stats_json).read_text(encoding="utf-8")) if args.stats_json else None
+    dh_meta = json.loads(Path(args.dehaze_meta_json).read_text(encoding="utf-8")) if args.dehaze_meta_json else None
+    field_used = True if args.field_used else (False if args.no_field_used else None)
+    rep = quality_report(
+        mask_before=mb,
+        mask_after=ma,
+        gt_mask=gt,
+        cut_stats=cut_stats,
+        field_used=field_used,
+        tau=args.tau,
+        vol_before=vb,
+        vol_after=va,
+        dehaze_meta=dh_meta,
+    )
+    _emit_report(rep, args.format, args.output)
+    return 0
+
+
+def _cmd_postprocess(args: argparse.Namespace) -> int:
+    block_size = _parse_triple(args.block)
+    res = postprocess_villa_surface(
+        args.mask_vol,
+        prob_path=args.prob,
+        output_path=args.output,
+        level=args.level,
+        block_size=block_size,
+        halo=args.halo,
+        bridge_thr=args.bridge_thr,
+        return_volume=False,
+    )
+    _emit_report(res["report"], args.format, args.report_out)
+    return 0
+
+
+def _cmd_preprocess(args: argparse.Namespace) -> int:
+    crop = _parse_crop(args.crop)
+    res = preprocess_villa_slab(
+        args.volume,
+        tifxyz_dir=args.tifxyz_dir,
+        output_path=args.output,
+        level=args.level,
+        mode=args.mode,
+        coord=args.coord,
+        depth=args.depth,
+        step_vox=args.step_vox,
+        crop=crop,
+        full_res=args.full_res,
+        heal_seams=not args.no_heal,
+        log_compress=args.log_compress,
+        blind_scale=not args.no_blind_gate,
+        return_volume=False,
+    )
+    _emit_report(res["report"], args.format, args.report_out)
     return 0
 
 
@@ -269,6 +354,53 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--log-compress", type=float, default=0.0, help="Optional log-domain outlier compression strength (default: 0.0).")
     sp.add_argument("--no-blind-gate", action="store_true", help="Disable blind sigma_z auto-gating.")
     sp.set_defaults(func=_cmd_dehaze)
+
+    sp = sub.add_parser("report", help="Generate structured quality & failure-mode diagnosis report.")
+    sp.add_argument("--mask-before", default=None, help="Input binary mask volume.")
+    sp.add_argument("--mask-after", default=None, help="Cleaned binary mask volume.")
+    sp.add_argument("--gt-mask", default=None, help="Optional ground-truth mask volume.")
+    sp.add_argument("--stats-json", default=None, help="Optional JSON stats file from cut-bridges.")
+    sp.add_argument("--vol-before", default=None, help="Input 3D intensity volume.")
+    sp.add_argument("--vol-after", default=None, help="Processed 3D intensity volume.")
+    sp.add_argument("--dehaze-meta-json", default=None, help="Optional JSON metadata file from dehaze.")
+    fg = sp.add_mutually_exclusive_group()
+    fg.add_argument("--field-used", action="store_true", help="Record that soft prob/CT guidance was used.")
+    fg.add_argument("--no-field-used", action="store_true", help="Record that field=None was used.")
+    sp.add_argument("--level", default="0", help="OME-Zarr pyramid level (default: 0).")
+    sp.add_argument("--tau", type=float, default=1.5, help="Surface-Dice tolerance in voxels (default: 1.5).")
+    sp.add_argument("--format", choices=["text", "json", "markdown"], default="text", help="Output format (default: text).")
+    sp.add_argument("-o", "--output", default=None, help="Optional path to write report text/JSON/Markdown.")
+    sp.set_defaults(func=_cmd_report)
+
+    sp = sub.add_parser("postprocess", help="Drop-in villa/surface_m7_nnunet bridge-cutting step + quality report.")
+    sp.add_argument("mask_vol", help="Input binary mask volume (.zarr, .tif, or .npy).")
+    sp.add_argument("--prob", default=None, help="Optional probability/CT guidance volume.")
+    sp.add_argument("-o", "--output", default=None, help="Optional output path for cleaned mask.")
+    sp.add_argument("--level", default="0", help="OME-Zarr pyramid level (default: 0).")
+    sp.add_argument("--block", default="64,128,128", help="Tile block size D,H,W (default: 64,128,128).")
+    sp.add_argument("--halo", type=int, default=12, help="Tile overlap halo in voxels (default: 12).")
+    sp.add_argument("--bridge-thr", type=float, default=0.04, help="Saddle bridgeness threshold (default: 0.04).")
+    sp.add_argument("--format", choices=["text", "json", "markdown"], default="text", help="Report format.")
+    sp.add_argument("--report-out", default=None, help="Optional path to write quality report.")
+    sp.set_defaults(func=_cmd_postprocess)
+
+    sp = sub.add_parser("preprocess", help="Drop-in villa slab pre-processing (seam heal + Helmholtz de-haze).")
+    sp.add_argument("volume", help="Path to 3D volume (.zarr, .tif/.tiff, or .npy).")
+    sp.add_argument("--tifxyz-dir", default=None, help="Optional VC3D .tifxyz directory for normal-aligned sampling.")
+    sp.add_argument("-o", "--output", default=None, help="Optional output path for processed volume.")
+    sp.add_argument("--level", default="0", help="OME-Zarr pyramid level (default: 0).")
+    sp.add_argument("--mode", choices=["deblur", "topo_tangent"], default="deblur", help="Helmholtz mode.")
+    sp.add_argument("--coord", choices=["slab", "isotropic"], default="slab", help="Coordinate convention.")
+    sp.add_argument("--depth", type=int, default=33, help="Slab depth when using --tifxyz-dir (default: 33).")
+    sp.add_argument("--step-vox", type=float, default=1.0, help="Layer spacing in voxels (default: 1.0).")
+    sp.add_argument("--crop", default=None, help="Optional crop y0:y1,x0:x1.")
+    sp.add_argument("--full-res", action="store_true", help="Upsample coarse .tifxyz coordinates using meta.json scale.")
+    sp.add_argument("--no-heal", action="store_true", help="Skip geoseam_heal_3d when --tifxyz-dir is supplied.")
+    sp.add_argument("--log-compress", type=float, default=0.0, help="Optional log-domain outlier compression.")
+    sp.add_argument("--no-blind-gate", action="store_true", help="Disable blind sigma_z auto-gating.")
+    sp.add_argument("--format", choices=["text", "json", "markdown"], default="text", help="Report format.")
+    sp.add_argument("--report-out", default=None, help="Optional path to write quality report.")
+    sp.set_defaults(func=_cmd_preprocess)
     return p
 
 

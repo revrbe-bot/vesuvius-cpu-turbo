@@ -33,6 +33,17 @@ from .stream_metric import (
     select_topk_windows,
     stream_tifxyz_metric,
 )
+from .report import (
+    format_report_markdown,
+    format_report_text,
+    quality_report,
+    report_to_json,
+)
+from .villa_adapter import (
+    postprocess_villa_surface,
+    preprocess_villa_slab,
+    survey_villa_segment,
+)
 from .zarr_io import (
     cut_bridges_volume,
     heal_tifxyz_from_volume,
@@ -42,7 +53,7 @@ from .zarr_io import (
     screen_zarr_volume,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "stream_tifxyz_metric",
@@ -83,4 +94,11 @@ __all__ = [
     "heal_tifxyz_from_volume",
     "cut_bridges_volume",
     "screen_zarr_volume",
+    "quality_report",
+    "format_report_text",
+    "format_report_markdown",
+    "report_to_json",
+    "postprocess_villa_surface",
+    "preprocess_villa_slab",
+    "survey_villa_segment",
 ]

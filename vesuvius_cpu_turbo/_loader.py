@@ -4,13 +4,34 @@ from __future__ import annotations
 import ctypes
 import glob
 import os
+import warnings
 from pathlib import Path
 
 _DLL_SUFFIX = ".dll" if os.name == "nt" else ".so"
+_WARNED_FALLBACKS: set[str] = set()
 
 
 def native_lib_path(here: Path, stem: str) -> Path:
     return here / "_native" / f"{stem}{_DLL_SUFFIX}"
+
+
+def warn_native_fallback(func_name: str, exc: Exception) -> None:
+    """Emit a clear one-time warning when falling back to pure-NumPy/SciPy."""
+    if func_name in _WARNED_FALLBACKS:
+        return
+    _WARNED_FALLBACKS.add(func_name)
+    warnings.warn(
+        f"Native C99/OpenMP kernel unavailable for '{func_name}' ({exc}). "
+        "Running pure-NumPy/SciPy fallback (slower than native C99/OpenMP). "
+        "Run 'python build_native.py' with gcc/clang/icx/cl for full speed.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+
+
+def reset_fallback_warnings() -> None:
+    """Reset one-time fallback warning state (useful for unit tests)."""
+    _WARNED_FALLBACKS.clear()
 
 
 def load_native_lib(lib_path: Path, uses_mkl: bool = False) -> ctypes.CDLL:
