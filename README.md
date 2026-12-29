@@ -20,6 +20,36 @@ Designed to build and run on standard **Linux, macOS, and Windows** x86-64/ARM64
 
 ---
 
+## VC3D `.tifxyz` & OME-Zarr End-to-End CLI (`v0.2.0`)
+
+Install optional Zarr support (`zarr>=2.16`, v2/v3 compatible) and invoke the CLI directly on VC3D `.tifxyz` surface directories and OME-Zarr / 3D TIFF / `.npy` volumes:
+
+```bash
+pip install -e ".[zarr]"
+
+# Check version, all 9 native libraries, and Zarr availability
+vesuvius-turbo info
+
+# 1. Constant-memory Riemannian metric survey on a VC3D .tifxyz surface
+vesuvius-turbo survey path/to/segment.tifxyz --step-um 8.64 --json metrics.json
+
+# 2. Stream only the minimal sub-volume from OME-Zarr along a VC3D .tifxyz surface & heal seams
+vesuvius-turbo heal-surface scroll.zarr path/to/segment.tifxyz -o healed_slab.zarr --save-mid healed_mid.tif
+
+# 3. Cut inter-sheet bridges in a 3D segmentation mask (halo-tiled for large volumes)
+vesuvius-turbo cut-bridges mask.zarr -o clean_mask.zarr --block 64,128,128 --halo 12
+
+# 4. Fast uint8 CPU triage on an OME-Zarr Z-slab
+vesuvius-turbo screen scroll.zarr --z-start 0 --z-slices 33 --json screen.json
+
+# 5. Zero-hallucination CT-anchored sharpening on a 2D probability map
+vesuvius-turbo edgesnap prob.tif --guide ct_guide.tif -o sharp.tif
+```
+
+*(Also runnable as `python -m vesuvius_cpu_turbo <command>`. Both `open_volume` and `save_volume` handle `.zarr`, `.tif`/`.tiff`, and `.npy` seamlessly.)*
+
+---
+
 ## Modules
 
 | Python Module | Native Library | Description |
@@ -33,6 +63,7 @@ Designed to build and run on standard **Linux, macOS, and Windows** x86-64/ARM64
 | `scatter_relief` | `libscatter_relief` | 11-channel polarity- and gain-invariant 2nd-order analytic Morlet scattering and 3D structure-tensor relief descriptor |
 | `sieve` | `libct_sieve` | Fast `uint8` CT screening features, 2D sheet-artifact gate, and finite-sample conformal recall quantiles |
 | `morse_bridge` | `libmorse_bridge` | Exact 3D cubical Betti numbers (`26-FG / 6-BG`), Felzenszwalb-Huttenlocher 3D EDT, foreground VOI, `0.30*Topo + 0.35*SDice + 0.35*VOI` surface metric, and homotopy-guarded local Dinic min-cut bridge cutting |
+| `zarr_io` | — | Optional OME-Zarr (v2/v3), 3D TIFF, `.npy`, and VC3D `.tifxyz` streaming sub-volume sampler + halo-tiled bridge cutting (`vesuvius-turbo` CLI) |
 
 ---
 
@@ -55,7 +86,7 @@ Measured with `python benchmarks/run_benchmarks.py` (`CUDA_VISIBLE_DEVICES=-1 OM
 
 - **CPU:** Intel Core i5-13600KF (14 cores / 20 threads), 64 GB RAM (`OMP_NUM_THREADS=4`, zero GPU)
 - **Windows:** Windows 11 x64, Intel oneAPI `icx 2025.2` + `oneMKL 2025.2`, Python 3.12 (also verified with `VCT_FFT=builtin`)
-- **Linux (WSL2):** Ubuntu 24.04 x86_64, `gcc 13.3.0`, built-in zero-dependency FFT (`ldd` links only `libm.so.6`, `libgomp.so.1`, `libc.so.6`), Python 3.12 — `ALL_8_SUITES_PASS`
+- **Linux (WSL2):** Ubuntu 24.04 x86_64, `gcc 13.3.0`, built-in zero-dependency FFT (`ldd` links only `libm.so.6`, `libgomp.so.1`, `libc.so.6`), Python 3.12 — `ALL_9_SUITES_PASS`
 
 ---
 
@@ -74,7 +105,7 @@ python build_native.py
 # Optional: force zero-dependency built-in FFT backend
 VCT_FFT=builtin python build_native.py
 
-# Run test suite (8 suites: invariance, topology, and null-control checks)
+# Run test suite (9 suites: invariance, topology, null controls, Zarr/VC3D I/O, and CLI)
 python tests/test_smoke_and_invariants.py
 
 # Run throughput benchmarks
@@ -123,6 +154,7 @@ Verified across **Windows (`icx + oneMKL`)**, **Windows (`VCT_FFT=builtin`)**, a
 - `compute_scatter_relief`: polarity invariance `1.50e-07` (`oneMKL`) / `1.40e-08` (Linux `gcc` built-in), `1000x` gain invariance `1.14e-05`–`1.29e-05`
 - `ct_sieve_u8` & `sheet_gate_batch_u8`: finite-sample conformal recall quantiles and artifact descriptors
 - `morse_bridge`: hollow shell `(b0=1, b1=0, b2=1, chi=2)`, clean 5-sheet null `0` false cuts, 16-bridge separation `total = 0.5791 -> 0.9985` (`topo_score = 1.0000`, exact `16` voxels cut)
+- `zarr_vc3d_cli`: OME-Zarr group → VC3D `.tifxyz` normal-aligned slab sampling → `geoseam_heal_3d` → halo-ready `cut_bridges_volume` Zarr round-trip (`betti_after = (5, 0, 0)`, `cuts = 16`) + `5/5` CLI subcommands (`info`, `survey`, `heal-surface`, `cut-bridges`, `screen`)
 
 ---
 

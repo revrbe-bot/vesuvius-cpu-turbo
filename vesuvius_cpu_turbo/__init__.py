@@ -32,8 +32,16 @@ from .stream_metric import (
     select_topk_windows,
     stream_tifxyz_metric,
 )
+from .zarr_io import (
+    cut_bridges_volume,
+    heal_tifxyz_from_volume,
+    open_volume,
+    sample_tifxyz_slab,
+    save_volume,
+    screen_zarr_volume,
+)
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "stream_tifxyz_metric",
@@ -66,4 +74,10 @@ __all__ = [
     "sheet_gate_batch_u8",
     "conformal_lower_q",
     "group_conformal_lower_q",
+    "open_volume",
+    "save_volume",
+    "sample_tifxyz_slab",
+    "heal_tifxyz_from_volume",
+    "cut_bridges_volume",
+    "screen_zarr_volume",
 ]

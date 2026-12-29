@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -171,6 +172,90 @@ def test_morse_bridge() -> None:
     )
 
 
+def test_zarr_vc3d_cli() -> None:
+    try:
+        import zarr  # type: ignore  # noqa: F401
+        has_zarr = True
+    except ImportError:
+        has_zarr = False
+    ext = ".zarr" if has_zarr else ".tif"
+
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        # 1. Synthetic scroll volume with undulating sheet and 2-voxel step seam
+        rng = np.random.default_rng(7)
+        D, H, W = 40, 128, 128
+        yy, xx = np.meshgrid(np.arange(H, dtype=np.float32), np.arange(W, dtype=np.float32), indexing="ij")
+        z_surf = 20.0 + 1.5 * np.sin(xx / 24.0) + np.where(xx >= 64.0, 2.0, 0.0)
+        z_grid = np.arange(D, dtype=np.float32)[:, None, None]
+        vol = (120.0 * np.exp(-0.5 * ((z_grid - z_surf[None]) / 2.2) ** 2) + rng.normal(0.0, 2.0, (D, H, W))).astype(np.float32)
+
+        vol_path = td_p / f"scroll{ext}"
+        if has_zarr:
+            import zarr  # type: ignore
+            if hasattr(zarr, "create_group"):
+                grp = zarr.create_group(str(vol_path))
+                arr = grp.create_array("0", shape=vol.shape, chunks=(16, 64, 64), dtype=vol.dtype)
+                arr[...] = vol
+            else:
+                grp = zarr.open_group(str(vol_path), mode="w")
+                grp.create_dataset("0", data=vol, chunks=(16, 64, 64))
+        else:
+            vct.save_volume(vol, vol_path)
+
+        # Matching VC3D .tifxyz directory (flat z=20 plane, uncompressed float32 strip TIFFs)
+        txd = td_p / "seg.tifxyz"
+        txd.mkdir()
+        tifffile.imwrite(txd / "x.tif", xx.astype(np.float32), compression=None)
+        tifffile.imwrite(txd / "y.tif", yy.astype(np.float32), compression=None)
+        tifffile.imwrite(txd / "z.tif", np.full((H, W), 20.0, dtype=np.float32), compression=None)
+        (txd / "meta.json").write_text(json.dumps({"scale": [1.0, 1.0]}), encoding="utf-8")
+
+        healed = vct.heal_tifxyz_from_volume(vol_path, txd, level="0", depth=33)
+        assert healed["healed_slab"].shape == (33, H, W)
+        assert np.all(np.isfinite(healed["healed_slab"])) and np.all(np.isfinite(healed["healed_mid"]))
+
+        # 2. Bridged 5-sheet mask round-trip via Zarr/TIFF
+        Dm, Hm, Wm = 48, 96, 96
+        z_centers = [7, 15, 23, 31, 39]
+        bridged = np.zeros((Dm, Hm, Wm), dtype=np.uint8)
+        for zc in z_centers:
+            bridged[zc - 1 : zc + 2, 4 : Hm - 4, 4 : Wm - 4] = 1
+        for gi in range(len(z_centers) - 1):
+            z0, z1 = z_centers[gi] + 2, z_centers[gi + 1] - 1
+            bx = [22, 42, 62, 80][gi]
+            for dy, dx in ((0, 0), (-22, -8), (22, 8), (0, -28)):
+                ry, rx = int(np.clip(48 + dy, 12, Hm - 12)), int(np.clip(bx + dx, 12, Wm - 12))
+                bridged[z0:z1, ry : ry + 1, rx : rx + 1] = 1
+        mask_in = td_p / f"mask_in{ext}"
+        mask_out = td_p / f"mask_out{ext}"
+        vct.save_volume(bridged, mask_in, chunks=(24, 48, 48))
+        cleaned, c_stats = vct.cut_bridges_volume(mask_in, level="0")
+        assert c_stats["betti_after"][:3] == (5, 0, 0) and c_stats["n_voxels_cut"] == 16
+        vct.save_volume(cleaned, mask_out, chunks=(24, 48, 48))
+        reloaded = np.asarray(vct.open_volume(mask_out))
+        assert vct.betti_cubical_3d(reloaded)[:3] == (5, 0, 0)
+
+        # 3. Screening helper + CLI subcommands
+        scr = vct.screen_zarr_volume(vol_path, level="0", z_start=0, z_slices=33, tile=64, step=64)
+        assert scr["n_tiles"] == 4
+
+        heal_out = td_p / f"healed{ext}"
+        mid_out = td_p / "healed_mid.tif"
+        cli_mask_out = td_p / f"cli_mask{ext}"
+        for args in (
+            ["info"],
+            ["survey", str(txd)],
+            ["heal-surface", str(vol_path), str(txd), "-o", str(heal_out), "--save-mid", str(mid_out)],
+            ["cut-bridges", str(mask_in), "-o", str(cli_mask_out)],
+            ["screen", str(vol_path), "--z-slices", "33", "--tile", "64", "--step", "64"],
+        ):
+            r = subprocess.run([sys.executable, "-m", "vesuvius_cpu_turbo", *args], capture_output=True, text=True)
+            assert r.returncode == 0, f"CLI failed for {args}: {r.stdout}\n{r.stderr}"
+        assert heal_out.exists() and mid_out.exists() and cli_mask_out.exists()
+        print(f"  [PASS] zarr_vc3d_cli: backend={'zarr' if has_zarr else 'tif'}, healed={healed['healed_slab'].shape}, cuts=16, cli=5/5 OK")
+
+
 def main() -> None:
     print("=== vesuvius-cpu-turbo test suite ===")
     test_stream_metric()
@@ -181,7 +266,8 @@ def main() -> None:
     test_scatter_relief_invariances()
     test_sieve()
     test_morse_bridge()
-    print("ALL_8_SUITES_PASS")
+    test_zarr_vc3d_cli()
+    print("ALL_9_SUITES_PASS")
 
 
 if __name__ == "__main__":

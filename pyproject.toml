@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vesuvius-cpu-turbo"
-version = "0.1.0"
+version = "0.2.0"
 description = "Pure-CPU AVX2/oneMKL toolkit for Herculaneum scroll streaming, seam healing, 3D cubical topology, EWA pullback, invariant 3D descriptors, and calibrated null testing."
 readme = "README.md"
 license = { text = "MIT" }
@@ -15,6 +15,12 @@ dependencies = [
     "tifffile>=2023.7",
     "pillow>=9.5",
 ]
+
+[project.optional-dependencies]
+zarr = ["zarr>=2.16"]
+
+[project.scripts]
+vesuvius-turbo = "vesuvius_cpu_turbo.cli:main"
 
 [project.urls]
 Repository = "https://github.com/revrbe-bot/vesuvius-cpu-turbo"

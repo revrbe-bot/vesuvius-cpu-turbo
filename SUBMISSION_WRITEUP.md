@@ -12,7 +12,7 @@ Working with Herculaneum scroll scans and `.tifxyz` surface meshes at scale crea
 
 **`vesuvius-cpu-turbo`** is an MIT-licensed, pure-CPU library bundling **9 native C/OpenMP kernels**, C source code with a **portable 3-backend FFT header (`vct_fft.h`: `oneMKL` → `FFTW3` → built-in zero-dependency C99 Cooley-Tukey / Bluestein FFT)**, prebuilt Windows x64 DLLs, a cross-platform `build_native.py` (`gcc`, `clang`, `icx`, or `cl`), standalone tests, reproducible benchmarks, and three real-data visual validation plates (`assets/`).
 
-Verified end-to-end (`ALL_8_SUITES_PASS`) on **both** Windows 11 (`icx 2025.2 + oneMKL 2025.2`, and `VCT_FFT=builtin`) **and** Linux (`Ubuntu 24.04 / WSL2, gcc 13.3.0`, zero Intel / MKL / FFTW — linking only `libm`, `libgomp`, `libc`).
+Verified end-to-end (`ALL_9_SUITES_PASS`, including OME-Zarr v3 + VC3D `.tifxyz` + `vesuvius-turbo` CLI) on **both** Windows 11 (`icx 2025.2 + oneMKL 2025.2`, and `VCT_FFT=builtin`) **and** Linux (`Ubuntu 24.04 / WSL2, gcc 13.3.0`, zero Intel / MKL / FFTW — linking only `libm`, `libgomp`, `libc`).
 
 ## Visual Highlights
 - **`assets/fig1_geoseam_real_ct.png`** — On real 116 keV `PHerc. 800` (`2048 x 2048`, `8.64 um/voxel`), `geoseam_heal_3d` tracks the undulating sheet across dropout bands in `1.20 s` CPU (`463 MB/s`), cutting shared-threshold low-intensity dropout (`CT < 52.0`) from `9.84%` to `1.05%` (`9.4x` reduction).
@@ -37,14 +37,14 @@ Verified end-to-end (`ALL_8_SUITES_PASS`) on **both** Windows 11 (`icx 2025.2 + 
 - **License:** MIT
 - **Hardware & Environment:** Intel Core i5-13600KF (14c/20t), 64 GB RAM, 4 OpenMP threads, zero GPU — tested on Windows 11 (`icx 2025.2 + oneMKL 2025.2` and `VCT_FFT=builtin`) and Linux Ubuntu 24.04 WSL2 (`gcc 13.3.0`, zero MKL/FFTW)
 - **Dependencies:** `numpy`, `scipy`, `tifffile`, `pillow` (no GPU, CUDA, PyTorch, model weights, or private data)
-- **Verification:** `python build_native.py && python tests/test_smoke_and_invariants.py` (`ALL_8_SUITES_PASS`) and `python benchmarks/run_benchmarks.py`
+- **Verification:** `python build_native.py && python tests/test_smoke_and_invariants.py` (`ALL_9_SUITES_PASS`) and `python benchmarks/run_benchmarks.py`
 
 ---
 
 ## Short Discord Post
 
 > Open-sourced **`vesuvius-cpu-turbo`** (MIT, pure CPU, zero PyTorch/CUDA, **zero mandatory Intel/MKL**) — 9 native C/OpenMP kernels for Herculaneum scroll geometry, topology, triage, and null testing, verified on both **Windows (`icx + oneMKL`)** and **Linux (`Ubuntu 24.04, gcc 13.3.0`, built-in portable FFT)**:
-> - **Constant-memory `.tifxyz` metric streaming** (byte-seek strip-TIFFs, zero `mmap`)
+> - **VC3D `.tifxyz` + OME-Zarr CLI (`vesuvius-turbo`):** `survey`, `heal-surface` (minimal-bbox streaming), `cut-bridges` (halo-tiled), `screen`, `edgesnap`, `info` (`pip install -e ".[zarr]"`)
 > - **`ct_sieve_u8`** fast `uint8` CT screening (`11.1 GB/s` Win / `10.4 GB/s` Linux, 4 threads) + conformal recall quantiles
 > - **`geoseam_heal_3d` + `fresnel_surface_lock`** (`921 MB/s` Win / `1,092 MB/s` Linux) — real `PHerc. 800` dropout drops `9.84% -> 1.05%` (`9.4x`)
 > - **`morse_bridge`** (`betti_cubical_3d`: `5.57–6.40 ms / 48x96^2`) — exact 3D cubical homology + homotopy-guarded Dinic min-cut bridge cutter (`TopoScore 0.40 -> 1.00`, `Total 0.579 -> 0.999`, `0` false cuts on clean/punctured/torn controls)
