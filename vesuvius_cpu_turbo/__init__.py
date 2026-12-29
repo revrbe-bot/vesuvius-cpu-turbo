@@ -41,7 +41,7 @@ from .zarr_io import (
     screen_zarr_volume,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 __all__ = [
     "stream_tifxyz_metric",
