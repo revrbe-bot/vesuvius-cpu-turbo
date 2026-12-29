@@ -12,6 +12,7 @@ import tifffile
 
 from . import __version__
 from ._loader import load_native_lib, native_lib_path
+from .helmholtz_dehaze import helmholtz_dehaze_3d
 from .orthnull_edgesnap import ct_edgesnap
 from .stream_metric import stream_tifxyz_metric
 from .zarr_io import cut_bridges_volume, heal_tifxyz_from_volume, save_volume, screen_zarr_volume
@@ -26,6 +27,7 @@ _NATIVE_SPECS = (
     ("libscatter_relief", True),
     ("libct_sieve", False),
     ("libmorse_bridge", False),
+    ("libhelmholtz_dehaze", True),
 )
 
 
@@ -181,6 +183,25 @@ def _cmd_edgesnap(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_dehaze(args: argparse.Namespace) -> int:
+    from .zarr_io import open_volume
+    vol = np.asarray(open_volume(args.volume, level=args.level), dtype=np.float32)
+    out_vol, meta = helmholtz_dehaze_3d(
+        vol,
+        mode=args.mode,
+        coord=args.coord,
+        log_compress=args.log_compress,
+        blind_scale=not args.no_blind_gate,
+        return_meta=True,
+    )
+    out = save_volume(out_vol, args.output)
+    payload = dict(meta)
+    payload["output"] = str(out)
+    payload["shape"] = list(out_vol.shape)
+    print(json.dumps(payload, indent=2, default=_json_default))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="vesuvius-turbo",
@@ -238,6 +259,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--n-shock", type=int, default=12, help="Shock-TV iterations (default: 12).")
     sp.add_argument("--snap-strength", type=float, default=0.15, help="Guide snapping strength (default: 0.15).")
     sp.set_defaults(func=_cmd_edgesnap)
+
+    sp = sub.add_parser("dehaze", help="Apply Huber-damped Helmholtz de-hazing to a 3D volume.")
+    sp.add_argument("volume", help="Path to 3D volume (.zarr, .tif/.tiff, or .npy).")
+    sp.add_argument("-o", "--output", required=True, help="Output path (.zarr, .tif, or .npy).")
+    sp.add_argument("--level", default="0", help="OME-Zarr pyramid level (default: 0).")
+    sp.add_argument("--mode", choices=["deblur", "topo_tangent"], default="deblur", help="Operator mode (default: deblur).")
+    sp.add_argument("--coord", choices=["slab", "isotropic"], default="slab", help="Coordinate convention (default: slab).")
+    sp.add_argument("--log-compress", type=float, default=0.0, help="Optional log-domain outlier compression strength (default: 0.0).")
+    sp.add_argument("--no-blind-gate", action="store_true", help="Disable blind sigma_z auto-gating.")
+    sp.set_defaults(func=_cmd_dehaze)
     return p
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 from .fresnel_lock import fresnel_surface_lock, heal_seam_gain, reslice_cubic
 from .geoseam_heal import cliff_aware_heal, geoseam_heal_3d
 from .greek_comb import exact_bessel_k1_threshold, greek_column_comb
+from .helmholtz_dehaze import helmholtz_dehaze_3d, wiener_iso_3d
 from .morse_bridge import (
     betti_cubical_3d,
     bridge_saddle_field_3d,
@@ -41,7 +42,7 @@ from .zarr_io import (
     screen_zarr_volume,
 )
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 
 __all__ = [
     "stream_tifxyz_metric",
@@ -62,6 +63,8 @@ __all__ = [
     "orthnull_chiral",
     "greek_column_comb",
     "exact_bessel_k1_threshold",
+    "helmholtz_dehaze_3d",
+    "wiener_iso_3d",
     "betti_cubical_3d",
     "edt3d_to_mask",
     "voi_fg_3d",

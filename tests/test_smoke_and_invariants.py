@@ -1,6 +1,6 @@
 """Standalone test suite for `vesuvius-cpu-turbo`.
 
-Tests all 9 native AVX2/oneMKL modules on synthetic inputs with zero external datasets,
+Tests all 10 native AVX2/oneMKL modules on synthetic inputs with zero external datasets,
 zero GPU usage, and strict invariance and null-control checks.
 """
 from __future__ import annotations
@@ -172,6 +172,44 @@ def test_morse_bridge() -> None:
     )
 
 
+def test_helmholtz_dehaze() -> None:
+    rng = np.random.default_rng(11)
+    # 1. Pure noise & zero-air controls -> exact 0.0 identity under blind_scale=True
+    noise = rng.normal(0.0, 1.0, (48, 64, 64)).astype(np.float32)
+    out_n, meta_n = vct.helmholtz_dehaze_3d(noise, mode="deblur", coord="isotropic", blind_scale=True, return_meta=True)
+    assert meta_n["applied_scale"] == 0.0 and float(np.max(np.abs(out_n - noise))) == 0.0
+    zeros = np.zeros((32, 48, 48), dtype=np.float32)
+    out_z, meta_z = vct.helmholtz_dehaze_3d(zeros, mode="topo_tangent", coord="slab", blind_scale=True, return_meta=True)
+    assert meta_z["applied_scale"] == 0.0 and float(np.max(np.abs(out_z - zeros))) == 0.0
+
+    # 2. Synthetic Paganin-blurred 4-sheet slab + mineral inclusion (noise blurred with PSF,
+    #    plus mild readout noise): DC=1.000, blind gate auto-fires, and Huber damping cuts
+    #    mineral peak overshoot sharply vs isotropic Wiener baseline.
+    from scipy import ndimage as ndi
+    D, H, W = 48, 64, 64
+    gt = np.full((D, H, W), 40.0, dtype=np.float32)
+    for z0 in (8, 13, 19, 25):
+        gt[z0 : z0 + 3, 4 : H - 4, 4 : W - 4] = 140.0
+    mm = np.zeros((D, H, W), dtype=bool)
+    mm[34:38, 30:35, 30:35] = True
+    gt[mm] = 590.0
+    noisy = gt + rng.normal(0.0, 4.0, (D, H, W)).astype(np.float32)
+    pag = ndi.gaussian_filter(noisy, sigma=(1.15, 0.70, 0.70)).astype(np.float32)
+    deb, m_deb = vct.helmholtz_dehaze_3d(pag, mode="deblur", coord="slab", blind_scale=True, return_meta=True)
+    tan, m_tan = vct.helmholtz_dehaze_3d(pag, mode="topo_tangent", coord="slab", blind_scale=True, return_meta=True)
+    w_iso = vct.wiener_iso_3d(pag, alpha=1.17, lam=0.005)
+    assert m_deb["applied_scale"] > 0.2 and m_tan["applied_scale"] > 0.2, (m_deb, m_tan)
+    assert abs(m_deb["dc_ratio"] - 1.0) < 1e-5 and abs(m_tan["dc_ratio"] - 1.0) < 1e-5
+    over_deb = float(max(0.0, deb[mm].max() - 590.0) / 550.0)
+    over_w = float(max(0.0, w_iso[mm].max() - 590.0) / 550.0)
+    assert over_deb < over_w * 0.65, f"Expected Huber damping to cut overshoot vs Wiener: {over_deb} vs {over_w}"
+    assert np.all(np.isfinite(deb)) and np.all(np.isfinite(tan)) and np.all(np.isfinite(w_iso))
+    print(
+        f"  [PASS] helmholtz_dehaze: noise_drift=0.0, zero_drift=0.0, scale={m_deb['applied_scale']:.3f}, "
+        f"dc={m_deb['dc_ratio']:.6f}, overshoot={100*over_deb:.1f}% vs wiener {100*over_w:.1f}%"
+    )
+
+
 def test_zarr_vc3d_cli() -> None:
     try:
         import zarr  # type: ignore  # noqa: F401
@@ -243,17 +281,19 @@ def test_zarr_vc3d_cli() -> None:
         heal_out = td_p / f"healed{ext}"
         mid_out = td_p / "healed_mid.tif"
         cli_mask_out = td_p / f"cli_mask{ext}"
+        cli_dehaze_out = td_p / f"cli_dehaze{ext}"
         for args in (
             ["info"],
             ["survey", str(txd)],
             ["heal-surface", str(vol_path), str(txd), "-o", str(heal_out), "--save-mid", str(mid_out)],
             ["cut-bridges", str(mask_in), "-o", str(cli_mask_out)],
             ["screen", str(vol_path), "--z-slices", "33", "--tile", "64", "--step", "64"],
+            ["dehaze", str(vol_path), "-o", str(cli_dehaze_out), "--mode", "deblur", "--coord", "slab"],
         ):
-            r = subprocess.run([sys.executable, "-m", "vesuvius_cpu_turbo", *args], capture_output=True, text=True)
+            r = subprocess.run([sys.executable, "-m", "vesuvius_cpu_turbo", *args], cwd=str(ROOT), capture_output=True, text=True)
             assert r.returncode == 0, f"CLI failed for {args}: {r.stdout}\n{r.stderr}"
-        assert heal_out.exists() and mid_out.exists() and cli_mask_out.exists()
-        print(f"  [PASS] zarr_vc3d_cli: backend={'zarr' if has_zarr else 'tif'}, healed={healed['healed_slab'].shape}, cuts=16, cli=5/5 OK")
+        assert heal_out.exists() and mid_out.exists() and cli_mask_out.exists() and cli_dehaze_out.exists()
+        print(f"  [PASS] zarr_vc3d_cli: backend={'zarr' if has_zarr else 'tif'}, healed={healed['healed_slab'].shape}, cuts=16, cli=6/6 OK")
 
 
 def main() -> None:
@@ -266,8 +306,9 @@ def main() -> None:
     test_scatter_relief_invariances()
     test_sieve()
     test_morse_bridge()
+    test_helmholtz_dehaze()
     test_zarr_vc3d_cli()
-    print("ALL_9_SUITES_PASS")
+    print("ALL_10_SUITES_PASS")
 
 
 if __name__ == "__main__":

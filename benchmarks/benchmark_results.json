@@ -1,34 +1,42 @@
 {
   "ct_sieve_u8_33x1024x1024": {
-    "ms": 3.13,
-    "MB_per_s": 11056.6
+    "ms": 3.29,
+    "MB_per_s": 10510.0
   },
   "geoseam_heal_3d_33x512x512": {
-    "ms": 37.56,
-    "MB_per_s": 921.2
+    "ms": 55.07,
+    "MB_per_s": 628.3
   },
   "ewa_pullback_2d_256x256": {
-    "ms": 0.289,
-    "patches_per_s": 3455.2
+    "ms": 0.433,
+    "patches_per_s": 2310.1
   },
   "greek_column_comb_512x512": {
-    "ms": 28.27,
-    "sheets_per_s": 35.4
+    "ms": 33.45,
+    "sheets_per_s": 29.9
   },
   "scatter_relief_23x512x512": {
-    "ms": 333.17,
-    "MB_per_s": 72.4
+    "ms": 507.87,
+    "MB_per_s": 47.5
   },
   "phase_rand_3d_23x256x256": {
-    "ms": 7.41,
-    "vols_per_s": 135.0
+    "ms": 8.41,
+    "vols_per_s": 118.9
   },
   "betti_cubical_3d_48x96x96": {
-    "ms": 6.4,
-    "vols_per_s": 156.3
+    "ms": 6.54,
+    "vols_per_s": 152.8
   },
   "morse_bridge_cut_3d_48x96x96": {
-    "ms": 208.21,
-    "vols_per_s": 4.8
+    "ms": 274.57,
+    "vols_per_s": 3.6
+  },
+  "helmholtz_dehaze_deblur_128x128x128": {
+    "ms": 11.62,
+    "MB_per_s": 721.9
+  },
+  "helmholtz_dehaze_topo_128x128x128": {
+    "ms": 382.41,
+    "MB_per_s": 21.9
   }
 }

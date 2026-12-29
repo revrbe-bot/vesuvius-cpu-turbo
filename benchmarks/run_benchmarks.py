@@ -110,6 +110,30 @@ def main() -> None:
     results["morse_bridge_cut_3d_48x96x96"] = dict(ms=round(dt * 1000, 2), vols_per_s=round(1.0 / dt, 1))
     print(f"morse_bridge_cut_3d (48x96^2): {dt*1000:.2f} ms | {1.0/dt:.1f} vols/s")
 
+    # Huber-damped Helmholtz de-hazing (128^3 fast streaming deblur + topo_tangent)
+    from scipy import ndimage as ndi
+    v_hh = np.zeros((128, 128, 128), dtype=np.float32)
+    for z0 in range(8, 120, 12):
+        v_hh[z0 : z0 + 4, 8:120, 8:120] = 140.0
+    v_hh = ndi.gaussian_filter(v_hh, sigma=1.1).astype(np.float32) + rng.normal(0.0, 3.0, (128, 128, 128)).astype(np.float32)
+    _ = vct.helmholtz_dehaze_3d(v_hh, mode="deblur", coord="isotropic", blind_scale=False)
+    t0 = time.perf_counter()
+    for _ in range(5):
+        _ = vct.helmholtz_dehaze_3d(v_hh, mode="deblur", coord="isotropic", blind_scale=False)
+    dt = (time.perf_counter() - t0) / 5
+    mbs = (v_hh.nbytes / 1e6) / dt
+    results["helmholtz_dehaze_deblur_128x128x128"] = dict(ms=round(dt * 1000, 2), MB_per_s=round(mbs, 1))
+    print(f"helmholtz_dehaze_3d[deblur] (128^3): {dt*1000:.2f} ms | {mbs:.1f} MB/s")
+
+    _ = vct.helmholtz_dehaze_3d(v_hh, mode="topo_tangent", coord="isotropic", blind_scale=False)
+    t0 = time.perf_counter()
+    for _ in range(3):
+        _ = vct.helmholtz_dehaze_3d(v_hh, mode="topo_tangent", coord="isotropic", blind_scale=False)
+    dt = (time.perf_counter() - t0) / 3
+    mbs = (v_hh.nbytes / 1e6) / dt
+    results["helmholtz_dehaze_topo_128x128x128"] = dict(ms=round(dt * 1000, 2), MB_per_s=round(mbs, 1))
+    print(f"helmholtz_dehaze_3d[topo_tangent] (128^3): {dt*1000:.2f} ms | {mbs:.1f} MB/s")
+
     out = Path(__file__).resolve().parent / "benchmark_results.json"
     out.write_text(json.dumps(results, indent=2), encoding="utf-8")
     print(f"SAVED {out}")

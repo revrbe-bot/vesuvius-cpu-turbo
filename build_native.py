@@ -1,6 +1,6 @@
 """Cross-platform native builder for `vesuvius-cpu-turbo`.
 
-Compiles all 9 C/OpenMP kernels from `vesuvius_cpu_turbo/csrc/` into
+Compiles all 10 C/OpenMP kernels from `vesuvius_cpu_turbo/csrc/` into
 `vesuvius_cpu_turbo/_native/` with zero mandatory Intel or MKL dependency.
 
 Compiler auto-detection:
@@ -41,6 +41,7 @@ KERNELS = [
     ("scatter_relief", "libscatter_relief", True),
     ("ct_sieve", "libct_sieve", False),
     ("morse_bridge", "libmorse_bridge", False),
+    ("helmholtz_dehaze", "libhelmholtz_dehaze", True),
 ]
 
 
